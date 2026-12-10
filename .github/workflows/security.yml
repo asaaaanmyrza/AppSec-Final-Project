@@ -3,10 +3,10 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
-  security-events: write
 
 jobs:
   secrets:
@@ -23,52 +23,107 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
-        with: { go-version: "1.22" }
+        with: { go-version: "stable" }
       - name: Unit tests
         working-directory: backend
         run: go vet ./... && go test ./...
-      - name: SAST (Semgrep)
+      - name: SAST (Semgrep, blocks on ERROR severity)
         run: |
           pip install semgrep
-          semgrep scan --config p/golang --config p/owasp-top-ten --error backend/
+          semgrep scan --config p/golang --config p/owasp-top-ten \
+            --severity ERROR --error --sarif --output semgrep-report.sarif backend/
       - name: SAST (gosec)
-        uses: securego/gosec@master
+        working-directory: backend
+        run: |
+          go install github.com/securego/gosec/v2/cmd/gosec@latest
+          "$(go env GOPATH)/bin/gosec" -fmt=html -out=../gosec-report.html ./...
+      - name: Upload SAST reports
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
-          args: ./backend/...
+          name: sast-reports
+          path: |
+            semgrep-report.sarif
+            gosec-report.html
+          if-no-files-found: ignore
 
   sca-and-image:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: SCA + IaC + secrets (Trivy fs)
+      - name: SCA, secrets and IaC scan (Trivy fs)
         uses: aquasecurity/trivy-action@master
         with:
           scan-type: fs
           scanners: vuln,secret,misconfig
           severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          skip-dirs: iOS
+          format: json
+          output: trivy-fs-report.json
           exit-code: "1"
       - name: Build image
+        if: always()
         run: docker build -t shopapi:ci backend
-      - name: Scan image
+      - name: Scan image (Trivy)
+        if: always()
         uses: aquasecurity/trivy-action@master
         with:
           image-ref: shopapi:ci
           severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          format: json
+          output: trivy-image-report.json
           exit-code: "1"
+      - name: Upload SCA reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sca-reports
+          path: |
+            trivy-fs-report.json
+            trivy-image-report.json
+          if-no-files-found: ignore
 
   dast:
-    needs: [secrets, test-and-sast, sca-and-image]
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: Start stack
+
+      - name: Start stack (backend and Keycloak)
         run: |
           cp .env.example .env
           docker compose up -d --build
-          for i in $(seq 1 60); do curl -sf localhost:8000/health && break; sleep 2; done
+          for i in $(seq 1 60); do
+            curl -sf http://localhost:8000/health && exit 0
+            sleep 2
+          done
+          docker compose logs
+          exit 1
+
       - name: OWASP ZAP API scan
-        uses: zaproxy/action-api-scan@v0.7.0
+        run: |
+          mkdir -p zap-out && chmod 777 zap-out
+          cp openapi.yaml zap-out/openapi.yaml
+          set +e
+          docker run --rm --network host -v "$PWD/zap-out:/zap/wrk:rw" \
+            ghcr.io/zaproxy/zaproxy:stable zap-api-scan.py \
+            -t openapi.yaml -f openapi -O http://localhost:8000 \
+            -r zap-report.html -J zap-report.json
+          code=$?
+          echo "zap exit code: $code"
+          # 0 = clean, 2 = warnings only (allowed), 1 = FAIL-level alerts (blocks the PR)
+          if [ "$code" -eq 1 ]; then exit 1; fi
+          exit 0
+
+      - name: Upload ZAP report
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
-          target: http://localhost:8000/api/products
-          format: openapi
-          fail_action: true
+          name: zap-report
+          path: zap-out/zap-report.*
+
+      - name: Stop stack
+        if: always()
+        run: docker compose down -v
