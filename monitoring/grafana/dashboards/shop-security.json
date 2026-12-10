@@ -1,0 +1,74 @@
+{
+  "uid": "shop-security",
+  "title": "Shop Security and Traffic",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "time": { "from": "now-15m", "to": "now" },
+  "panels": [
+    {
+      "id": 1, "type": "stat", "title": "Requests per second",
+      "gridPos": { "x": 0, "y": 0, "w": 6, "h": 4 },
+      "datasource": { "type": "prometheus", "uid": "prom" },
+      "targets": [{ "refId": "A", "expr": "sum(rate(shop_http_requests_total[1m]))" }]
+    },
+    {
+      "id": 2, "type": "stat", "title": "Rejected tokens (401), last 5m",
+      "gridPos": { "x": 6, "y": 0, "w": 6, "h": 4 },
+      "datasource": { "type": "prometheus", "uid": "prom" },
+      "targets": [{ "refId": "A", "expr": "increase(shop_auth_failures_total[5m])" }],
+      "fieldConfig": { "defaults": { "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 5 }] } }, "overrides": [] }
+    },
+    {
+      "id": 3, "type": "stat", "title": "Forbidden (403), last 5m",
+      "gridPos": { "x": 12, "y": 0, "w": 6, "h": 4 },
+      "datasource": { "type": "prometheus", "uid": "prom" },
+      "targets": [{ "refId": "A", "expr": "increase(shop_forbidden_total[5m])" }],
+      "fieldConfig": { "defaults": { "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "orange", "value": 5 }] } }, "overrides": [] }
+    },
+    {
+      "id": 4, "type": "stat", "title": "Checkouts, last 5m",
+      "gridPos": { "x": 18, "y": 0, "w": 6, "h": 4 },
+      "datasource": { "type": "prometheus", "uid": "prom" },
+      "targets": [{ "refId": "A", "expr": "increase(shop_checkouts_total[5m])" }]
+    },
+    {
+      "id": 5, "type": "timeseries", "title": "Requests by status code",
+      "gridPos": { "x": 0, "y": 4, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prom" },
+      "targets": [{ "refId": "A", "expr": "sum by (code) (rate(shop_http_requests_total[1m]))", "legendFormat": "{{code}}" }]
+    },
+    {
+      "id": 6, "type": "timeseries", "title": "Requests by route",
+      "gridPos": { "x": 12, "y": 4, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prom" },
+      "targets": [{ "refId": "A", "expr": "sum by (route) (rate(shop_http_requests_total[1m]))", "legendFormat": "{{route}}" }]
+    },
+    {
+      "id": 7, "type": "timeseries", "title": "Average latency, seconds",
+      "gridPos": { "x": 0, "y": 12, "w": 12, "h": 7 },
+      "datasource": { "type": "prometheus", "uid": "prom" },
+      "targets": [{ "refId": "A", "expr": "rate(shop_http_request_duration_seconds_sum[1m]) / rate(shop_http_request_duration_seconds_count[1m])", "legendFormat": "avg" }]
+    },
+    {
+      "id": 8, "type": "stat", "title": "Backend up (1 = yes)",
+      "gridPos": { "x": 12, "y": 12, "w": 12, "h": 7 },
+      "datasource": { "type": "prometheus", "uid": "prom" },
+      "targets": [{ "refId": "A", "expr": "up{job=\"shop-backend\"}" }]
+    },
+    {
+      "id": 9, "type": "logs", "title": "Audit journal (auth_fail, forbidden, checkout)",
+      "gridPos": { "x": 0, "y": 19, "w": 24, "h": 9 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [{ "refId": "A", "expr": "{job=\"shop-backend\"} |= \"audit\"" }],
+      "options": { "showTime": true, "wrapLogMessage": true, "sortOrder": "Descending" }
+    },
+    {
+      "id": 10, "type": "logs", "title": "All backend logs",
+      "gridPos": { "x": 0, "y": 28, "w": 24, "h": 9 },
+      "datasource": { "type": "loki", "uid": "loki" },
+      "targets": [{ "refId": "A", "expr": "{job=\"shop-backend\"}" }],
+      "options": { "showTime": true, "wrapLogMessage": true, "sortOrder": "Descending" }
+    }
+  ]
+}
