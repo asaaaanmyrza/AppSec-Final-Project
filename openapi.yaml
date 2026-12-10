@@ -1,0 +1,101 @@
+openapi: 3.0.3
+info:
+  title: Shop API
+  version: 1.0.0
+servers:
+  - url: http://localhost:8000
+paths:
+  /health:
+    get:
+      summary: Health check
+      responses:
+        "200": { description: OK }
+  /api/products:
+    get:
+      summary: List or search products
+      parameters:
+        - name: q
+          in: query
+          required: false
+          schema: { type: string, maxLength: 64 }
+      responses:
+        "200": { description: Product list }
+        "400": { description: Bad query }
+  /api/products/{id}/reviews:
+    get:
+      summary: Reviews of a product
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: Review list }
+        "400": { description: Bad id }
+    post:
+      summary: Add a review (customer role)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: { type: string, maxLength: 500 }
+      responses:
+        "201": { description: Created }
+        "400": { description: Bad request }
+        "401": { description: Unauthorized }
+        "403": { description: Forbidden }
+  /api/basket:
+    get:
+      summary: Current basket
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Basket items }
+        "401": { description: Unauthorized }
+    post:
+      summary: Add item to basket
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [productId, qty]
+              properties:
+                productId: { type: integer }
+                qty: { type: integer, minimum: 1, maximum: 20 }
+      responses:
+        "200": { description: Added }
+        "400": { description: Bad item }
+        "401": { description: Unauthorized }
+  /api/checkout:
+    post:
+      summary: Checkout the basket
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Total }
+        "401": { description: Unauthorized }
+  /api/admin/stats:
+    get:
+      summary: Admin statistics (admin role)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Stats }
+        "401": { description: Unauthorized }
+        "403": { description: Forbidden }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
