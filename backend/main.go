@@ -219,7 +219,7 @@ func auth(role string, next func(http.ResponseWriter, *http.Request, *claims)) h
 		}
 		c, err := verify(strings.TrimPrefix(h, "Bearer "))
 		if err != nil {
-			log.Printf("audit auth_fail ip=%s err=%v", r.RemoteAddr, err)
+			log.Printf("audit auth_fail ip=%q err=%q", r.RemoteAddr, err.Error()) // #nosec G706 -- values are quoted with %q, no log injection
 			httpErr(w, 401, "unauthorized")
 			return
 		}
@@ -231,7 +231,7 @@ func auth(role string, next func(http.ResponseWriter, *http.Request, *claims)) h
 				}
 			}
 			if !ok {
-				log.Printf("audit forbidden sub=%s path=%s", c.Sub, r.URL.Path)
+				log.Printf("audit forbidden sub=%q path=%q", c.Sub, r.URL.Path) // #nosec G706 -- values are quoted with %q, no log injection
 				httpErr(w, 403, "forbidden")
 				return
 			}
@@ -248,7 +248,7 @@ func secure(next http.Handler) http.Handler {
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
 		start := time.Now()
 		next.ServeHTTP(w, r)
-		log.Printf("access method=%s path=%s dur=%s", r.Method, r.URL.Path, time.Since(start))
+		log.Printf("access method=%q path=%q dur=%s", r.Method, r.URL.Path, time.Since(start)) // #nosec G706 -- values are quoted with %q, no log injection
 	})
 }
 
@@ -357,7 +357,7 @@ func main() {
 			total += products[pid-1].Price * float64(q) // цена берётся на сервере, не от клиента
 		}
 		delete(baskets, c.Sub)
-		log.Printf("audit checkout sub=%s total=%.2f", c.Sub, total)
+		log.Printf("audit checkout sub=%q total=%.2f", c.Sub, total) // #nosec G706 -- values are quoted with %q, no log injection
 		writeJSON(w, 200, map[string]float64{"total": total})
 	}))
 
