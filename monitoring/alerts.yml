@@ -4,24 +4,77 @@ groups:
       - alert: AuthFailureSpike
         expr: increase(shop_auth_failures_total[1m]) > 5
         for: 30s
-        labels: { severity: high }
+        labels: { severity: high, category: attack }
         annotations:
-          summary: "Many rejected tokens in the last minute (possible token forgery or brute force)"
+          summary: "Token forgery or brute force suspected"
+          description: "{{ $value | printf \"%.0f\" }} rejected tokens in the last minute (401 with a bad token)."
+
       - alert: ForbiddenSpike
         expr: increase(shop_forbidden_total[1m]) > 5
         for: 30s
-        labels: { severity: medium }
+        labels: { severity: medium, category: attack }
         annotations:
-          summary: "Many 403 responses (possible privilege escalation attempts)"
-      - alert: ServerErrors
-        expr: sum(increase(shop_http_requests_total{code=~"5.."}[5m])) > 0
-        for: 1m
-        labels: { severity: medium }
+          summary: "Privilege escalation attempts suspected"
+          description: "{{ $value | printf \"%.0f\" }} role-check failures (403) in the last minute."
+
+      - alert: AdminEndpointProbed
+        expr: increase(shop_http_requests_total{route="GET /api/admin/stats",code="403"}[5m]) > 0
+        labels: { severity: high, category: attack }
         annotations:
-          summary: "Backend returns 5xx errors"
+          summary: "Someone without the admin role called the admin endpoint"
+          description: "GET /api/admin/stats answered 403 in the last 5 minutes."
+
+      - alert: UnknownRouteScan
+        expr: sum(increase(shop_http_requests_total{route="unmatched"}[1m])) > 10
+        for: 30s
+        labels: { severity: medium, category: attack }
+        annotations:
+          summary: "Path scanning suspected"
+          description: "{{ $value | printf \"%.0f\" }} requests to unknown paths (404) in the last minute."
+
+  - name: shop-availability
+    rules:
       - alert: BackendDown
         expr: up{job="shop-backend"} == 0
         for: 30s
-        labels: { severity: critical }
+        labels: { severity: critical, category: availability }
         annotations:
           summary: "Backend metrics target is down"
+          description: "Prometheus cannot scrape backend:9100."
+
+      - alert: KeycloakDown
+        expr: up{job="keycloak"} == 0
+        for: 2m
+        labels: { severity: high, category: availability }
+        annotations:
+          summary: "Keycloak metrics target is down"
+          description: "Prometheus cannot scrape the Keycloak metrics endpoint. Users cannot log in, or the target address in prometheus.yml is wrong."
+
+      - alert: ServerErrors
+        expr: sum(increase(shop_http_requests_total{code=~"5.."}[5m])) > 0
+        for: 1m
+        labels: { severity: medium, category: availability }
+        annotations:
+          summary: "Backend returns 5xx errors"
+          description: "{{ $value | printf \"%.0f\" }} responses with 5xx in the last 5 minutes."
+
+      - alert: HighLatency
+        expr: rate(shop_http_request_duration_seconds_sum[2m]) / rate(shop_http_request_duration_seconds_count[2m]) > 0.5
+        for: 2m
+        labels: { severity: medium, category: availability }
+        annotations:
+          summary: "Average latency above 0.5 s"
+          description: "Average request duration is {{ $value | printf \"%.2f\" }} s."
+
+  - name: shop-anomaly
+    rules:
+      - alert: TrafficAnomaly
+        expr: |
+          sum(rate(shop_http_requests_total[1m])) > 2
+          and
+          sum(rate(shop_http_requests_total[1m])) > 3 * sum(rate(shop_http_requests_total[30m]))
+        for: 1m
+        labels: { severity: medium, category: anomaly }
+        annotations:
+          summary: "Request rate is 3 times above the 30-minute average"
+          description: "Current rate {{ $value | printf \"%.1f\" }} requests per second."

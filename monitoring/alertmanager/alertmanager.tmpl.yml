@@ -1,0 +1,34 @@
+# Template: entrypoint.sh substitutes the two __PLACEHOLDERS__ from environment variables
+# (TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID). The real values live in .env locally and are never committed.
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: telegram
+  group_by: [alertname, category]
+  group_wait: 10s
+  group_interval: 1m
+  repeat_interval: 2h
+  routes:
+    - matchers: [severity="critical"]
+      receiver: telegram
+      repeat_interval: 30m
+
+inhibit_rules:
+  # If the backend is down, do not also report latency or error symptoms
+  - source_matchers: [alertname="BackendDown"]
+    target_matchers: [category="availability"]
+    equal: []
+
+receivers:
+  - name: telegram
+    telegram_configs:
+      - bot_token: "__TELEGRAM_BOT_TOKEN__"
+        chat_id: __TELEGRAM_CHAT_ID__
+        send_resolved: true
+        parse_mode: ""
+        message: |-
+          [{{ .Status | toUpper }}{{ if eq .Status "firing" }}:{{ .Alerts.Firing | len }}{{ end }}] {{ .CommonLabels.alertname }} (severity: {{ .CommonLabels.severity }})
+          {{ range .Alerts }}{{ .Annotations.summary }}
+          {{ .Annotations.description }}
+          {{ end }}

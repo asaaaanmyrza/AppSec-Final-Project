@@ -5,6 +5,11 @@ global:
 rule_files:
   - /etc/prometheus/alerts.yml
 
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
 scrape_configs:
   - job_name: shop-backend
     static_configs:
@@ -13,6 +18,6 @@ scrape_configs:
   - job_name: keycloak
     metrics_path: /metrics
     static_configs:
-      # В Keycloak 25 метрики и health отдаются на management-порту 9000 (внутри сети compose).
-      # Если у вас метрики на основном порту, замените на keycloak:8080.
+      # In Keycloak 25 metrics and health are served on the management port 9000 (inside the compose network).
+      # If your Keycloak serves metrics on the main port, replace with keycloak:8080.
       - targets: ["keycloak:9000"]

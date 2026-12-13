@@ -1,0 +1,6 @@
+# Used when Telegram variables are empty: alerts are still evaluated and shown in the
+# Alertmanager and Prometheus UIs, but no notification is sent.
+route:
+  receiver: ui-only
+receivers:
+  - name: ui-only

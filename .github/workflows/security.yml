@@ -9,6 +9,7 @@ permissions:
   contents: read
 
 jobs:
+  # ---------------------------------------------------------------- 1. secrets scanning
   secrets:
     runs-on: ubuntu-latest
     steps:
@@ -18,6 +19,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+  # ---------------------------------------------------------------- 2. tests + SAST
   test-and-sast:
     runs-on: ubuntu-latest
     steps:
@@ -47,6 +49,7 @@ jobs:
             gosec-report.html
           if-no-files-found: ignore
 
+  # ---------------------------------------------------------------- 3. SCA + image scan
   sca-and-image:
     runs-on: ubuntu-latest
     steps:
@@ -85,45 +88,147 @@ jobs:
             trivy-image-report.json
           if-no-files-found: ignore
 
+  # ---------------------------------------------------------------- 4. DAST (authenticated)
   dast:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 
+      - name: Create .env from GitHub Secrets
+        env:
+          KC_ADMIN_USER: ${{ secrets.KC_ADMIN_USER }}
+          KC_ADMIN_PASSWORD: ${{ secrets.KC_ADMIN_PASSWORD }}
+          GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
+          DAST_USER_PASSWORD: ${{ secrets.DAST_USER_PASSWORD }}
+        run: |
+          for v in KC_ADMIN_USER KC_ADMIN_PASSWORD GRAFANA_ADMIN_PASSWORD DAST_USER_PASSWORD; do
+            if [ -z "${!v}" ]; then
+              echo "::error::GitHub Secret $v is not set (Settings > Secrets and variables > Actions)"
+              exit 1
+            fi
+          done
+          umask 077
+          {
+            echo "KC_ADMIN_USER=$KC_ADMIN_USER"
+            echo "KC_ADMIN_PASSWORD=$KC_ADMIN_PASSWORD"
+            echo "GRAFANA_ADMIN_PASSWORD=$GRAFANA_ADMIN_PASSWORD"
+          } > .env
+
       - name: Start stack (backend and Keycloak)
         run: |
-          cp .env.example .env
-          docker compose up -d --build
+          docker compose up -d --build backend keycloak
           for i in $(seq 1 60); do
-            curl -sf http://localhost:8000/health && exit 0
+            curl -sf http://localhost:8000/health >/dev/null && exit 0
             sleep 2
           done
+          echo "::error::backend did not become healthy"
           docker compose logs
           exit 1
 
-      - name: OWASP ZAP API scan
+      - name: Wait for Keycloak and create the DAST test user
+        env:
+          KC_ADMIN_USER: ${{ secrets.KC_ADMIN_USER }}
+          KC_ADMIN_PASSWORD: ${{ secrets.KC_ADMIN_PASSWORD }}
+          DAST_USER_PASSWORD: ${{ secrets.DAST_USER_PASSWORD }}
+        run: |
+          ./scripts/kc-bootstrap.sh wait
+          ./scripts/kc-bootstrap.sh create-user dast-user "$DAST_USER_PASSWORD"
+
+      - name: Get a token and check that the API accepts it
+        env:
+          KC_ADMIN_USER: ${{ secrets.KC_ADMIN_USER }}
+          KC_ADMIN_PASSWORD: ${{ secrets.KC_ADMIN_PASSWORD }}
+          DAST_USER_PASSWORD: ${{ secrets.DAST_USER_PASSWORD }}
+        run: |
+          TOKEN="$(./scripts/kc-bootstrap.sh ci-token dast-user "$DAST_USER_PASSWORD")"
+          if [ -z "$TOKEN" ] || [ "$TOKEN" = "null" ]; then
+            echo "::error::could not obtain a user token from Keycloak"; exit 1
+          fi
+          echo "::add-mask::$TOKEN"
+          echo "ZAP_TOKEN=$TOKEN" >> "$GITHUB_ENV"
+          code="$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $TOKEN" http://localhost:8000/api/basket)"
+          if [ "$code" != "200" ]; then
+            echo "::error::API rejected the DAST token (HTTP $code). Authenticated scan would be meaningless."
+            docker compose logs backend | tail -20
+            exit 1
+          fi
+          echo "token accepted by the API (HTTP 200)"
+
+      - name: OWASP ZAP API scan (authenticated)
         run: |
           mkdir -p zap-out && chmod 777 zap-out
-          cp openapi.yaml zap-out/openapi.yaml
+          cp openapi.yaml .zap/rules.tsv zap-out/
+          export ZAP_AUTH_HEADER_VALUE="Bearer $ZAP_TOKEN"
           set +e
           docker run --rm --network host -v "$PWD/zap-out:/zap/wrk:rw" \
+            -e ZAP_AUTH_HEADER=Authorization -e ZAP_AUTH_HEADER_VALUE \
             ghcr.io/zaproxy/zaproxy:stable zap-api-scan.py \
             -t openapi.yaml -f openapi -O http://localhost:8000 \
-            -r zap-report.html -J zap-report.json
+            -c rules.tsv -r zap-report.html -J zap-report.json
           code=$?
           echo "zap exit code: $code"
-          # 0 = clean, 2 = warnings only (allowed), 1 = FAIL-level alerts (blocks the PR)
-          if [ "$code" -eq 1 ]; then exit 1; fi
-          exit 0
+          # 0 = clean, 2 = warnings only (allowed), 1 = FAIL rule triggered, anything else = scan error
+          if [ "$code" -ne 0 ] && [ "$code" -ne 2 ]; then exit 1; fi
 
-      - name: Upload ZAP report
+      - name: Check that the scan really reached protected endpoints
+        run: |
+          docker compose logs backend > zap-out/backend.log 2>&1 || true
+          ok="$(grep -c 'path="/api/basket" code=200' zap-out/backend.log || true)"
+          echo "authenticated requests to /api/basket answered 200: $ok"
+          if [ "$ok" -lt 1 ]; then
+            echo "::error::ZAP never got a 200 from /api/basket: authentication did not work"; exit 1
+          fi
+
+      - name: Upload ZAP report and backend log
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: zap-report
-          path: zap-out/zap-report.*
+          path: |
+            zap-out/zap-report.*
+            zap-out/backend.log
+          if-no-files-found: ignore
 
       - name: Stop stack
         if: always()
         run: docker compose down -v
+
+  # ---------------------------------------------------------------- 5. quality gate
+  quality-gate:
+    needs: [secrets, test-and-sast, sca-and-image, dast]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every security job to pass
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$NEEDS" | jq -e 'all(.[]; .result == "success")' >/dev/null
+
+  # ---------------------------------------------------------------- 6. notification on failure
+  notify:
+    needs: [quality-gate]
+    if: always() && needs.quality-gate.result != 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send Telegram message
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+          ACTOR: ${{ github.actor }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$TELEGRAM_CHAT_ID" ]; then
+            echo "Telegram secrets are not set, skipping notification"; exit 0
+          fi
+          curl -fsS "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
+            --data-urlencode "text=Security pipeline FAILED
+          repo: ${REPO}
+          branch: ${BRANCH}
+          by: ${ACTOR}
+          ${RUN_URL}" >/dev/null

@@ -41,6 +41,20 @@ services:
       - "127.0.0.1:9090:9090"
     depends_on:
       - backend
+      - alertmanager
+
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    entrypoint: ["/bin/sh", "/etc/alertmanager/entrypoint.sh"]
+    environment:
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+    volumes:
+      - ./monitoring/alertmanager/entrypoint.sh:/etc/alertmanager/entrypoint.sh:ro
+      - ./monitoring/alertmanager/alertmanager.tmpl.yml:/etc/alertmanager/alertmanager.tmpl.yml:ro
+      - ./monitoring/alertmanager/alertmanager.noop.yml:/etc/alertmanager/alertmanager.noop.yml:ro
+    ports:
+      - "127.0.0.1:9093:9093"
 
   loki:
     image: grafana/loki:3.1.1
