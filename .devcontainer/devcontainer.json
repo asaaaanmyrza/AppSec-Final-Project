@@ -1,0 +1,9 @@
+{
+  "name": "shopapp-agent-sandbox",
+  "image": "mcr.microsoft.com/devcontainers/go:1-1.24-bookworm",
+  "remoteUser": "vscode",
+  "runArgs": ["--cap-drop=ALL", "--security-opt=no-new-privileges"],
+  "mounts": [],
+  "containerEnv": {},
+  "postCreateCommand": "python3 -m unittest discover -s tests -v"
+}

@@ -219,6 +219,7 @@ func auth(role string, next func(http.ResponseWriter, *http.Request, *claims)) h
 		}
 		c, err := verify(strings.TrimPrefix(h, "Bearer "))
 		if err != nil {
+			authFails.Add(1)
 			log.Printf("audit auth_fail ip=%q err=%q", r.RemoteAddr, err.Error()) // #nosec G706 -- values are quoted with %q, no log injection
 			httpErr(w, 401, "unauthorized")
 			return
@@ -231,6 +232,7 @@ func auth(role string, next func(http.ResponseWriter, *http.Request, *claims)) h
 				}
 			}
 			if !ok {
+				forbiddens.Add(1)
 				log.Printf("audit forbidden sub=%q path=%q", c.Sub, r.URL.Path) // #nosec G706 -- values are quoted with %q, no log injection
 				httpErr(w, 403, "forbidden")
 				return
@@ -251,8 +253,11 @@ func secure(next http.Handler) http.Handler {
 		w.Header().Set("Content-Security-Policy", "default-src 'none'")
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
 		start := time.Now()
-		next.ServeHTTP(w, r)
-		log.Printf("access method=%q path=%q dur=%s", r.Method, r.URL.Path, time.Since(start)) // #nosec G706 -- values are quoted with %q, no log injection
+		rec := &statusRecorder{ResponseWriter: w, code: http.StatusOK}
+		next.ServeHTTP(rec, r)
+		dur := time.Since(start)
+		observe(r.Pattern, rec.code, dur)                                                          // r.Pattern заполняет ServeMux (Go 1.23+)
+		log.Printf("access method=%q path=%q code=%d dur=%s", r.Method, r.URL.Path, rec.code, dur) // #nosec G706 -- values are quoted with %q, no log injection
 	})
 }
 
@@ -269,6 +274,8 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 // ---------- Обработчики ----------
 
 func main() {
+	setupLogFile()
+	startMetricsServer()
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
@@ -361,6 +368,7 @@ func main() {
 			total += products[pid-1].Price * float64(q) // цена берётся на сервере, не от клиента
 		}
 		delete(baskets, c.Sub)
+		checkoutsOK.Add(1)
 		log.Printf("audit checkout sub=%q total=%.2f", c.Sub, total) // #nosec G706 -- values are quoted with %q, no log injection
 		writeJSON(w, 200, map[string]float64{"total": total})
 	}))

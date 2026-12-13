@@ -1,0 +1,12 @@
+# Files that define the limits of the AI agent and the security pipeline need review by a human owner.
+# Teammates: add their GitHub logins to each line.
+/AGENTS.md                      @asaaaanmyrza
+/CLAUDE.md                      @asaaaanmyrza
+/.claude/                       @asaaaanmyrza
+/scripts/agent_guard.py         @asaaaanmyrza
+/scripts/scan_injection.py      @asaaaanmyrza
+/.github/                       @asaaaanmyrza
+/.zap/                          @asaaaanmyrza
+/keycloak/                      @asaaaanmyrza
+/docker-compose.yml             @asaaaanmyrza
+/backend/Dockerfile             @asaaaanmyrza
